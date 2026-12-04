@@ -1,0 +1,18 @@
+id: DEV-001
+type: development
+title: Isolated Python Venv and Vite Frontend
+domain: development
+status: approved
+version: "1.0.0"
+rule: Isolate Python backend dependencies in backend/.venv and manage frontend dependencies in frontend/package.json.
+do:
+  - Install Python dependencies inside backend/.venv using backend/requirements.txt.
+  - Keep frontend source in frontend/ using React, TypeScript, and Vite with relative base ('./') for subpath hosting (/audiototext/).
+  - Serve production static assets from /var/www/audiototext/ behind nginx (/etc/nginx/snippets/audiototext.conf) and run the backend via audiototext.service on 127.0.0.1:8010.
+  - Provide a single root README.md and start script for running both servers locally.
+dont:
+  - Do not install Python packages globally on the system.
+  - Do not commit backend/.venv, frontend/node_modules, or downloaded model caches.
+reason: Keeps the project reproducible, clean, and easy to run offline.
+related_items:
+  - ARCH-001

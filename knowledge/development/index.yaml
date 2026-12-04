@@ -1,0 +1,6 @@
+system_name: "AudioToText"
+domain: development
+units:
+  - id: DEV-001
+    title: Isolated Python Venv and Vite Frontend
+    file: DEV-001-project-tooling.yaml

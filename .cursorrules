@@ -1,0 +1,3 @@
+Always inspect knowledge/index.yaml and relevant knowledge/ units before modifying any code.
+All speech-to-text inference must remain 100% local/offline (ARCH-001) using backend/.venv and frontend/.
+Update knowledge/ and knowledge/index.yaml after changes and validate with `akbo validate .`.

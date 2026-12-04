@@ -1,0 +1,6 @@
+system_name: "AudioToText"
+domain: product
+units:
+  - id: PROD-001
+    title: Tamil-First Speech-to-Text Experience
+    file: PROD-001-tamil-stt-experience.yaml

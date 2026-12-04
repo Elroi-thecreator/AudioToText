@@ -1,0 +1,6 @@
+system_name: "AudioToText"
+domain: architecture
+units:
+  - id: ARCH-001
+    title: Local-First Offline Inference Architecture
+    file: ARCH-001-local-offline-inference.yaml

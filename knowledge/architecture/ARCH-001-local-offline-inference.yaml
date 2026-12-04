@@ -1,0 +1,22 @@
+id: ARCH-001
+type: architecture
+title: Local-First Offline Inference Architecture
+domain: architecture
+status: approved
+version: "1.1.0"
+rule: Keep 100% local offline inference (faster-whisper, Meta MMS Tamil, and in-browser Transformers.js) available as explicit zero-external-API modes, alongside opt-in Gemini Cloud SDK (google-genai) and browser Web Speech API modes.
+do:
+  - Run local offline speech-to-text in the FastAPI backend on http://127.0.0.1:8010 using faster-whisper (CTranslate2 int8) and Meta MMS 1B Tamil (facebook/mms-1b-all, tam adapter via transformers + CPU torch).
+  - Support 100% in-browser offline speech-to-text in the frontend via @huggingface/transformers (WebGPU/WASM) with Browser Cache API persistence and zero backend dependency.
+  - Support opt-in Cloud SDK transcription via google-genai (gemini-3.8-flash / gemini-3.5-transcribe) with user-provided or server GEMINI_API_KEY, deleting uploaded Files API objects after transcription.
+  - Execute model downloads and 20-second chunked transcriptions in background worker threads tracked via GET /api/jobs/{job_id} (and cancellable via POST /api/jobs/{job_id}/cancel) with live segment progress streaming.
+  - Keep at most one loaded local neural model (Whisper or MMS Tamil) in RAM at a time to prevent OOM on CPU VMs.
+  - Support local HuggingFace model caching and strict offline mode (local_files_only=True / allowRemoteModels=false) once models are downloaded.
+  - Decode uploaded or recorded audio locally to 16kHz mono float32 PCM using ffmpeg (backend) or OfflineAudioContext (in-browser).
+dont:
+  - Never send user audio bytes to external APIs when Offline (local_whisper, mms_tamil, or browser_transformers) mode is selected.
+  - Never require an internet connection during local_whisper, mms_tamil, or browser_transformers transcription once the model is cached locally.
+reason: Ensures complete audio privacy, zero API cost, and reliable offline operation for Tamil speech-to-text.
+related_items:
+  - PROD-001
+  - DEV-001
