@@ -1,9 +1,4 @@
-export type TranscriptionEngine =
-  | 'gemini_sdk'
-  | 'web_speech'
-  | 'local_whisper'
-  | 'mms_tamil'
-  | 'browser_transformers';
+export type TranscriptionEngine = 'mms_tamil' | 'browser_transformers';
 
 export interface TranscriptSegment {
   id: number;

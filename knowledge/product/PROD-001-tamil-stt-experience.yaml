@@ -3,10 +3,10 @@ type: product
 title: Tamil-First Speech-to-Text Experience
 domain: product
 status: approved
-version: "1.1.0"
+version: "1.2.0"
 rule: Default to Tamil (ta) transcription with clear offline status, live microphone recording, file upload, and timestamped Tamil script output.
 do:
-  - "Offer five clear transcription engines: Gemini Cloud SDK (google-genai), Browser Live Mic (Web Speech API ta-IN), Local Offline Whisper (faster-whisper), Local Offline MMS Tamil (facebook/mms-1b-all tam), and In-Browser Offline AI (@huggingface/transformers)."
+  - "Offer two 100% offline transcription engines in the UI: Local Offline MMS Tamil + NLLB-200 1.3B (facebook/mms-1b-all tam + facebook/nllb-200-distilled-1.3B) and In-Browser Offline AI (@huggingface/transformers)."
   - Default language selection to Tamil (ta) while allowing optional language switching (e.g., Auto-detect, English) for future expansion.
   - Support both audio file upload (wav, mp3, m4a, ogg, webm, flac) and in-browser microphone recording.
   - Provide segment timestamps, copy-to-clipboard, and TXT/SRT/VTT export in UTF-8.

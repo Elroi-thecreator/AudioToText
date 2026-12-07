@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Check,
-  Cloud,
   Copy,
   Cpu,
   Download,
@@ -9,76 +8,32 @@ import {
   Globe,
   Loader2,
   Mic,
-  Radio,
   ShieldCheck,
   Square,
   Trash2,
   Upload,
   WifiOff,
-  Zap,
 } from 'lucide-react';
 import type {
-  GeminiModelInfo,
   HealthResponse,
   JobStatusResponse,
   MmsModelInfo,
   TranscriptionEngine,
   TranscriptionResult,
-  WhisperModelInfo,
 } from './types';
 import { BROWSER_MODELS, transcribeInBrowser } from './utils/browserWhisper';
 import { buildSrt, buildVtt, downloadTextFile, formatTime } from './utils/export';
 
-interface SpeechRecognitionInstance {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
-
-interface SpeechRecognitionEventLike {
-  resultIndex: number;
-  results: {
-    length: number;
-    [index: number]: {
-      isFinal: boolean;
-      [index: number]: { transcript: string };
-    };
-  };
-}
-
-type SpeechRecognitionCtor = new () => SpeechRecognitionInstance;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionCtor;
-    webkitSpeechRecognition?: SpeechRecognitionCtor;
-  };
-  return win.SpeechRecognition || win.webkitSpeechRecognition || null;
-}
-
 export default function App() {
-  const [engine, setEngine] = useState<TranscriptionEngine>('gemini_sdk');
+  const [engine, setEngine] = useState<TranscriptionEngine>('mms_tamil');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
-  const [models, setModels] = useState<WhisperModelInfo[]>([]);
   const [mmsTamilInfo, setMmsTamilInfo] = useState<MmsModelInfo | null>(null);
   const [nllbInfo, setNllbInfo] = useState<MmsModelInfo | null>(null);
-  const [geminiModels, setGeminiModels] = useState<GeminiModelInfo[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>('small');
   const [selectedBrowserModel, setSelectedBrowserModel] = useState<string>(BROWSER_MODELS[0].id);
-  const [selectedGeminiModel, setSelectedGeminiModel] = useState<string>('gemini-3.8-flash');
-  const [geminiApiKey, setGeminiApiKey] = useState<string>(
-    () => localStorage.getItem('audiototext_gemini_key') || ''
-  );
 
   const [language, setLanguage] = useState<string>('ta');
   const [task, setTask] = useState<'transcribe' | 'translate'>('transcribe');
-  const [vadFilter, setVadFilter] = useState<boolean>(true);
   const [offlineOnly, setOfflineOnly] = useState<boolean>(false);
 
   const [audioFile, setAudioFile] = useState<File | null>(null);
@@ -87,9 +42,6 @@ export default function App() {
 
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
-
-  const [isLiveDictating, setIsLiveDictating] = useState<boolean>(false);
-  const [interimText, setInterimText] = useState<string>('');
 
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [isDownloadingModel, setIsDownloadingModel] = useState<boolean>(false);
@@ -109,7 +61,6 @@ export default function App() {
   const recordedChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const pollCancelRef = useRef<boolean>(false);
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -122,16 +73,10 @@ export default function App() {
       }
       const healthData: HealthResponse = await healthRes.json();
       const modelsData: {
-        models: WhisperModelInfo[];
-        gemini_models?: GeminiModelInfo[];
         mms_tamil?: MmsModelInfo;
         nllb_1_3b?: MmsModelInfo;
       } = await modelsRes.json();
       setHealth(healthData);
-      setModels(modelsData.models);
-      if (modelsData.gemini_models) {
-        setGeminiModels(modelsData.gemini_models);
-      }
       if (modelsData.mms_tamil) {
         setMmsTamilInfo(modelsData.mms_tamil);
       }
@@ -152,13 +97,8 @@ export default function App() {
   }, [refreshStatus]);
 
   useEffect(() => {
-    localStorage.setItem('audiototext_gemini_key', geminiApiKey);
-  }, [geminiApiKey]);
-
-  useEffect(() => {
     return () => {
       pollCancelRef.current = true;
-      recognitionRef.current?.stop();
       if (audioUrl) {
         URL.revokeObjectURL(audioUrl);
       }
@@ -185,7 +125,6 @@ export default function App() {
     setAudioUrl(null);
     setResult(null);
     setEditedText('');
-    setInterimText('');
     setError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -245,60 +184,6 @@ export default function App() {
     }
   };
 
-  const startLiveDictation = () => {
-    setError(null);
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor) {
-      setError(
-        'Browser Web Speech API is not supported on this browser. Try Chrome/Safari or use Gemini SDK / Local Offline.'
-      );
-      return;
-    }
-
-    const recognition = new Ctor();
-    recognition.lang = language === 'en' ? 'en-US' : 'ta-IN';
-    recognition.continuous = true;
-    recognition.interimResults = true;
-
-    recognition.onresult = (event) => {
-      let finalChunk = '';
-      let interimChunk = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finalChunk += transcript + ' ';
-        } else {
-          interimChunk += transcript;
-        }
-      }
-      if (finalChunk) {
-        setEditedText((prev) => (prev ? `${prev.trim()} ${finalChunk.trim()}` : finalChunk.trim()));
-      }
-      setInterimText(interimChunk);
-    };
-
-    recognition.onerror = (event) => {
-      if (event.error !== 'no-speech' && event.error !== 'aborted') {
-        setError(`Live dictation error: ${event.error}`);
-      }
-    };
-
-    recognition.onend = () => {
-      setIsLiveDictating(false);
-      setInterimText('');
-    };
-
-    recognitionRef.current = recognition;
-    recognition.start();
-    setIsLiveDictating(true);
-  };
-
-  const stopLiveDictation = () => {
-    recognitionRef.current?.stop();
-    setIsLiveDictating(false);
-    setInterimText('');
-  };
-
   const pollJob = async (
     jobId: string,
     onUpdate?: (job: JobStatusResponse) => void
@@ -335,7 +220,7 @@ export default function App() {
     throw new Error('Cancelled');
   };
 
-  const handleDownloadModel = async (targetModel: string = selectedModel) => {
+  const handleDownloadModel = async (targetModel: string = 'mms_tamil') => {
     setIsDownloadingModel(true);
     setJobMessage(`Starting download for '${targetModel}'...`);
     setJobProgress(5);
@@ -394,29 +279,14 @@ export default function App() {
       return;
     }
 
-    setJobMessage(
-      engine === 'gemini_sdk'
-        ? 'Uploading audio to Gemini SDK...'
-        : 'Uploading audio to local server...'
-    );
+    setJobMessage('Uploading audio to local server...');
     setJobProgress(5);
     try {
       const formData = new FormData();
       formData.append('file', audioFile);
-      formData.append(
-        'engine',
-        engine === 'gemini_sdk'
-          ? 'gemini_sdk'
-          : engine === 'mms_tamil'
-            ? 'mms_tamil'
-            : 'local_whisper'
-      );
-      formData.append('model', selectedModel);
-      formData.append('gemini_model', selectedGeminiModel);
-      formData.append('api_key', geminiApiKey.trim());
+      formData.append('engine', 'mms_tamil');
       formData.append('language', language);
       formData.append('task', task);
-      formData.append('vad_filter', String(vadFilter));
       formData.append('offline_only', String(offlineOnly));
 
       const res = await fetch('api/transcribe', {
@@ -474,7 +344,6 @@ export default function App() {
     audioPlayerRef.current.play().catch(() => {});
   };
 
-  const activeModelInfo = models.find((m) => m.id === selectedModel);
   const busy = isTranscribing || isDownloadingModel;
 
   return (
@@ -483,38 +352,26 @@ export default function App() {
         <div className="title-group">
           <h1>தமிழ் குரல் எழுத்து · Tamil Audio to Text</h1>
           <p>
-            Choose fast Gemini Cloud SDK, instant browser live dictation, or 100% offline local
-            Whisper.
+            100% offline Tamil speech-to-text &amp; English translation via Meta MMS + NLLB-200 or
+            In-Browser AI.
           </p>
         </div>
 
         <div
           className={`privacy-pill ${
-            backendError && engine !== 'web_speech' && engine !== 'browser_transformers'
-              ? 'offline-error'
-              : ''
+            backendError && engine !== 'browser_transformers' ? 'offline-error' : ''
           }`}
         >
-          {engine === 'local_whisper' || engine === 'mms_tamil' || engine === 'browser_transformers' ? (
-            <ShieldCheck size={17} />
+          <ShieldCheck size={17} />
+          {engine === 'mms_tamil' ? (
+            <span>100% Local Offline (MMS Tamil + NLLB-200)</span>
           ) : (
-            <Zap size={17} />
-          )}
-          {engine === 'local_whisper' ? (
-            <span>100% Local Offline (faster-whisper)</span>
-          ) : engine === 'mms_tamil' ? (
-            <span>100% Local Offline (Meta MMS Tamil)</span>
-          ) : engine === 'browser_transformers' ? (
             <span>100% In-Browser Offline (Transformers.js)</span>
-          ) : engine === 'gemini_sdk' ? (
-            <span>Fast Cloud SDK (google-genai)</span>
-          ) : (
-            <span>Browser Live Speech (ta-IN)</span>
           )}
         </div>
       </header>
 
-      {backendError && engine !== 'web_speech' && engine !== 'browser_transformers' && (
+      {backendError && engine !== 'browser_transformers' && (
         <div className="error-banner" style={{ marginBottom: 18 }}>
           {backendError}
         </div>
@@ -528,50 +385,14 @@ export default function App() {
             <div className="engine-tabs">
               <button
                 type="button"
-                className={`engine-tab ${engine === 'gemini_sdk' ? 'active' : ''}`}
-                onClick={() => setEngine('gemini_sdk')}
-              >
-                <strong>
-                  <Cloud size={14} />
-                  Gemini SDK
-                </strong>
-                <span>Fast & accurate</span>
-              </button>
-
-              <button
-                type="button"
-                className={`engine-tab ${engine === 'web_speech' ? 'active' : ''}`}
-                onClick={() => setEngine('web_speech')}
-              >
-                <strong>
-                  <Radio size={14} />
-                  Live Mic
-                </strong>
-                <span>Instant speech</span>
-              </button>
-
-              <button
-                type="button"
-                className={`engine-tab ${engine === 'local_whisper' ? 'active' : ''}`}
-                onClick={() => setEngine('local_whisper')}
-              >
-                <strong>
-                  <WifiOff size={14} />
-                  Whisper
-                </strong>
-                <span>100% local CPU</span>
-              </button>
-
-              <button
-                type="button"
                 className={`engine-tab ${engine === 'mms_tamil' ? 'active' : ''}`}
                 onClick={() => setEngine('mms_tamil')}
               >
                 <strong>
                   <Cpu size={14} />
-                  MMS Tamil
+                  MMS Tamil + NLLB
                 </strong>
-                <span>Tamil specialist</span>
+                <span>100% offline server</span>
               </button>
 
               <button
@@ -583,36 +404,15 @@ export default function App() {
                   <Globe size={14} />
                   Browser AI
                 </strong>
-                <span>Zero backend</span>
+                <span>On-browser offline</span>
               </button>
             </div>
 
-            {engine === 'gemini_sdk' && (
-              <div className="info-banner">
-                Uses the official <strong>google-genai</strong> SDK. Sends audio to Google Gemini
-                API for fast, high-accuracy Tamil transcription in seconds.
-              </div>
-            )}
-
-            {engine === 'web_speech' && (
-              <div className="info-banner">
-                Uses your browser&apos;s built-in <strong>Web Speech API (ta-IN)</strong> for
-                instant live microphone dictation with zero server delay.
-              </div>
-            )}
-
-            {engine === 'local_whisper' && (
-              <div className="info-banner">
-                Runs <strong>100% offline</strong> on this server&apos;s CPU via{' '}
-                <code>faster-whisper</code>. Zero audio leaves your machine, but long files take
-                longer on CPU.
-              </div>
-            )}
-
             {engine === 'mms_tamil' && (
               <div className="info-banner">
-                Runs Meta&apos;s <strong>MMS 1B Tamil (tam)</strong> model <strong>100% offline</strong>{' '}
-                on this server. Specialized for Tamil phonetics and regional speech without external APIs.
+                Runs Meta&apos;s <strong>MMS 1B Tamil (tam)</strong> for Tamil transcription and{' '}
+                <strong>NLLB-200 1.3B</strong> on-demand for English translation—100% offline, with
+                RAM freed immediately after translation.
               </div>
             )}
 
@@ -625,64 +425,11 @@ export default function App() {
             )}
           </section>
 
-          {engine === 'web_speech' ? (
-            <section className="card stack">
-              <h2>
-                <Mic size={18} />
-                2. Instant Tamil Dictation
-              </h2>
-
-              <div className="field">
-                <label htmlFor="live-lang">Dictation Language</label>
-                <select
-                  id="live-lang"
-                  className="select"
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value)}
-                >
-                  <option value="ta">Tamil (தமிழ் - ta-IN)</option>
-                  <option value="en">English (en-US)</option>
-                </select>
-              </div>
-
-              <div className="button-row">
-                {!isLiveDictating ? (
-                  <button
-                    className="button primary"
-                    type="button"
-                    onClick={startLiveDictation}
-                    style={{ flex: 1 }}
-                  >
-                    <Mic size={16} />
-                    Start Live Tamil Dictation
-                  </button>
-                ) : (
-                  <button
-                    className="button danger"
-                    type="button"
-                    onClick={stopLiveDictation}
-                    style={{ flex: 1 }}
-                  >
-                    <Square size={16} />
-                    Stop Dictation
-                  </button>
-                )}
-              </div>
-
-              {interimText && (
-                <div className="progress-card">
-                  <small style={{ color: 'var(--text-muted)' }}>Listening...</small>
-                  <span>{interimText}</span>
-                </div>
-              )}
-            </section>
-          ) : (
-            <>
-              <section className="card stack">
-                <h2>
-                  <FileAudio size={18} />
-                  2. Audio Input
-                </h2>
+          <section className="card stack">
+            <h2>
+              <FileAudio size={18} />
+              2. Audio Input
+            </h2>
 
                 <div className="button-row">
                   {!isRecording ? (
@@ -765,53 +512,7 @@ export default function App() {
                   </select>
                 </div>
 
-                {engine === 'gemini_sdk' ? (
-                  <>
-                    <div className="field">
-                      <label htmlFor="gemini-model-select">Gemini Model</label>
-                      <select
-                        id="gemini-model-select"
-                        className="select"
-                        value={selectedGeminiModel}
-                        onChange={(e) => setSelectedGeminiModel(e.target.value)}
-                      >
-                        {(geminiModels.length > 0
-                          ? geminiModels
-                          : [
-                              {
-                                id: 'gemini-3.8-flash',
-                                label: 'Gemini 3.8 Flash (Fast & Accurate Tamil)',
-                              },
-                              {
-                                id: 'gemini-3.5-transcribe',
-                                label: 'Gemini 3.5 Transcribe (Dedicated STT)',
-                              },
-                            ]
-                        ).map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {!health?.gemini_server_key && (
-                      <div className="field">
-                        <label htmlFor="gemini-key-input">
-                          Gemini API Key (stored only in your browser)
-                        </label>
-                        <input
-                          id="gemini-key-input"
-                          type="password"
-                          className="input"
-                          value={geminiApiKey}
-                          onChange={(e) => setGeminiApiKey(e.target.value)}
-                          placeholder="AIza..."
-                        />
-                      </div>
-                    )}
-                  </>
-                ) : engine === 'mms_tamil' ? (
+                {engine === 'mms_tamil' ? (
                   <>
                     <div className="model-meta">
                       <span>Meta MMS 1B · Tamil (tam adapter)</span>
@@ -889,7 +590,7 @@ export default function App() {
                       />
                     </label>
                   </>
-                ) : engine === 'browser_transformers' ? (
+                ) : (
                   <>
                     <div className="field">
                       <label htmlFor="browser-model-select">In-Browser ONNX Model</label>
@@ -925,84 +626,6 @@ export default function App() {
                       />
                     </label>
                   </>
-                ) : (
-                  <>
-                    <div className="field">
-                      <label htmlFor="model-select">Local Whisper Model</label>
-                      <select
-                        id="model-select"
-                        className="select"
-                        value={selectedModel}
-                        onChange={(e) => setSelectedModel(e.target.value)}
-                      >
-                        {models.length > 0 ? (
-                          models.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.label} {m.cached ? '✓ Cached' : ''}
-                            </option>
-                          ))
-                        ) : (
-                          <option value="small">Small (~465 MB)</option>
-                        )}
-                      </select>
-
-                      {activeModelInfo && (
-                        <div className="model-meta">
-                          <span>{activeModelInfo.tamil_quality}</span>
-                          {activeModelInfo.cached ? (
-                            <span className="badge-cached">Cached Offline</span>
-                          ) : (
-                            <span className="badge-download">1-time download</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    {activeModelInfo && !activeModelInfo.cached && (
-                      <button
-                        className="button"
-                        type="button"
-                        onClick={() => handleDownloadModel(selectedModel)}
-                        disabled={busy || !health}
-                      >
-                        {isDownloadingModel ? (
-                          <>
-                            <Loader2 size={16} className="spin" />
-                            Downloading... ({elapsedSeconds}s)
-                          </>
-                        ) : (
-                          <>
-                            <Download size={16} />
-                            Pre-download Model for Offline Use
-                          </>
-                        )}
-                      </button>
-                    )}
-
-                    <label className="toggle-row">
-                      <div>
-                        <strong>Strict Offline Mode</strong>
-                        <small>Fail if model is not cached locally</small>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={offlineOnly}
-                        onChange={(e) => setOfflineOnly(e.target.checked)}
-                      />
-                    </label>
-
-                    <label className="toggle-row">
-                      <div>
-                        <strong>Silence Filter (VAD)</strong>
-                        <small>Skip non-speech silence for faster output</small>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={vadFilter}
-                        onChange={(e) => setVadFilter(e.target.checked)}
-                      />
-                    </label>
-                  </>
                 )}
 
                 <div className="button-row">
@@ -1020,20 +643,16 @@ export default function App() {
                       </>
                     ) : (
                       <>
-                        {engine === 'gemini_sdk' ? (
-                          <Zap size={16} />
-                        ) : engine === 'browser_transformers' ? (
+                        {engine === 'browser_transformers' ? (
                           <Globe size={16} />
                         ) : (
                           <WifiOff size={16} />
                         )}
-                        {engine === 'gemini_sdk'
-                          ? 'Transcribe with Gemini SDK'
-                          : engine === 'browser_transformers'
-                            ? 'Transcribe in Browser (Offline)'
-                            : engine === 'mms_tamil'
-                              ? 'Transcribe with MMS Tamil'
-                              : 'Transcribe Offline'}
+                        {engine === 'browser_transformers'
+                          ? 'Transcribe in Browser (Offline)'
+                          : task === 'translate'
+                            ? 'Transcribe & Translate (MMS + NLLB)'
+                            : 'Transcribe with MMS Tamil'}
                       </>
                     )}
                   </button>
@@ -1059,8 +678,6 @@ export default function App() {
                   </div>
                 )}
               </section>
-            </>
-          )}
         </div>
 
         <section className="card stack">
