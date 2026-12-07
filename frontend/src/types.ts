@@ -55,6 +55,7 @@ export interface HealthResponse {
   loaded_models: string[];
   mms_tamil_cached?: boolean;
   mms_tamil_loaded?: boolean;
+  nllb_1_3b_cached?: boolean;
   gemini_server_key?: boolean;
 }
 

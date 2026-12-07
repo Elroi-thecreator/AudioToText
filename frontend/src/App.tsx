@@ -67,6 +67,7 @@ export default function App() {
   const [backendError, setBackendError] = useState<string | null>(null);
   const [models, setModels] = useState<WhisperModelInfo[]>([]);
   const [mmsTamilInfo, setMmsTamilInfo] = useState<MmsModelInfo | null>(null);
+  const [nllbInfo, setNllbInfo] = useState<MmsModelInfo | null>(null);
   const [geminiModels, setGeminiModels] = useState<GeminiModelInfo[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>('small');
   const [selectedBrowserModel, setSelectedBrowserModel] = useState<string>(BROWSER_MODELS[0].id);
@@ -124,6 +125,7 @@ export default function App() {
         models: WhisperModelInfo[];
         gemini_models?: GeminiModelInfo[];
         mms_tamil?: MmsModelInfo;
+        nllb_1_3b?: MmsModelInfo;
       } = await modelsRes.json();
       setHealth(healthData);
       setModels(modelsData.models);
@@ -132,6 +134,9 @@ export default function App() {
       }
       if (modelsData.mms_tamil) {
         setMmsTamilInfo(modelsData.mms_tamil);
+      }
+      if (modelsData.nllb_1_3b) {
+        setNllbInfo(modelsData.nllb_1_3b);
       }
       setBackendError(null);
     } catch {
@@ -836,6 +841,40 @@ export default function App() {
                           </>
                         )}
                       </button>
+                    )}
+
+                    {task === 'translate' && (
+                      <>
+                        <div className="model-meta">
+                          <span>NLLB-200 1.3B · Tamil→English (freed from RAM after run)</span>
+                          {nllbInfo?.cached ? (
+                            <span className="badge-cached">Cached Offline</span>
+                          ) : (
+                            <span className="badge-download">5.13 GB · 1-time download</span>
+                          )}
+                        </div>
+
+                        {nllbInfo && !nllbInfo.cached && (
+                          <button
+                            className="button"
+                            type="button"
+                            onClick={() => handleDownloadModel('nllb_1_3b')}
+                            disabled={busy || !health}
+                          >
+                            {isDownloadingModel ? (
+                              <>
+                                <Loader2 size={16} className="spin" />
+                                Downloading... ({elapsedSeconds}s)
+                              </>
+                            ) : (
+                              <>
+                                <Download size={16} />
+                                Pre-download NLLB-200 1.3B (5.13 GB)
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </>
                     )}
 
                     <label className="toggle-row">

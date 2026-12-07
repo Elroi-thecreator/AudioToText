@@ -3,10 +3,11 @@ type: architecture
 title: Local-First Offline Inference Architecture
 domain: architecture
 status: approved
-version: "1.1.0"
-rule: Keep 100% local offline inference (faster-whisper, Meta MMS Tamil, and in-browser Transformers.js) available as explicit zero-external-API modes, alongside opt-in Gemini Cloud SDK (google-genai) and browser Web Speech API modes.
+version: "1.2.0"
+rule: Keep 100% local offline inference (faster-whisper, Meta MMS Tamil + on-demand NLLB-200 1.3B translation, and in-browser Transformers.js) available as explicit zero-external-API modes, alongside opt-in Gemini Cloud SDK (google-genai) and browser Web Speech API modes.
 do:
   - Run local offline speech-to-text in the FastAPI backend on http://127.0.0.1:8010 using faster-whisper (CTranslate2 int8) and Meta MMS 1B Tamil (facebook/mms-1b-all, tam adapter via transformers + CPU torch).
+  - When mms_tamil runs with task='translate', evict MMS from RAM after transcription and load facebook/nllb-200-distilled-1.3B (tam_Taml -> eng_Latn) on-demand, freeing NLLB from RAM immediately after translation finishes.
   - Support 100% in-browser offline speech-to-text in the frontend via @huggingface/transformers (WebGPU/WASM) with Browser Cache API persistence and zero backend dependency.
   - Support opt-in Cloud SDK transcription via google-genai (gemini-3.8-flash / gemini-3.5-transcribe) with user-provided or server GEMINI_API_KEY, deleting uploaded Files API objects after transcription.
   - Execute model downloads and 20-second chunked transcriptions in background worker threads tracked via GET /api/jobs/{job_id} (and cancellable via POST /api/jobs/{job_id}/cancel) with live segment progress streaming.

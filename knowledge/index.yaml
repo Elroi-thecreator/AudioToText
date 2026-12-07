@@ -1,6 +1,6 @@
 system_name: "AudioToText"
 version: "1.0.0"
-last_updated: "2026-12-04"
+last_updated: "2026-12-07"
 knowledge_units_count: 3
 domains:
   - id: architecture

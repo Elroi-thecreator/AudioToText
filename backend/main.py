@@ -90,6 +90,10 @@ MODEL_IDS = {m["id"] for m in MODEL_CATALOG}
 MMS_TAMIL_ID = "mms_tamil"
 MMS_TAMIL_REPO = "facebook/mms-1b-all"
 MMS_TARGET_LANG = "tam"
+NLLB_ID = "nllb_1_3b"
+NLLB_REPO = "facebook/nllb-200-distilled-1.3B"
+NLLB_SRC_LANG = "tam_Taml"
+NLLB_TGT_LANG = "eng_Latn"
 _model_cache: dict[str, WhisperModel] = {}
 _mms_cache: dict[str, tuple[Any, Any]] = {}
 _model_lock = threading.Lock()
@@ -418,6 +422,10 @@ def _run_download_job(job_id: str, model_id: str) -> None:
         )
         if model_id == MMS_TAMIL_ID:
             get_or_load_mms_tamil(offline_only=False)
+        elif model_id == NLLB_ID:
+            from huggingface_hub import snapshot_download
+
+            snapshot_download(repo_id=NLLB_REPO)
         else:
             get_or_load_model(model_id, offline_only=False)
         _set_job(
@@ -627,8 +635,118 @@ def _run_transcribe_job(
                 pass
 
 
-def _run_mms_job(job_id: str, tmp_path: str, offline_only: bool = False) -> None:
-    """Run local offline Tamil transcription using Meta MMS (facebook/mms-1b-all, tam)."""
+def _clear_model_caches() -> None:
+    """Evict cached Whisper and MMS models from RAM."""
+    with _model_lock:
+        _model_cache.clear()
+        _mms_cache.clear()
+        gc.collect()
+
+
+def _translate_segments_with_nllb(
+    job_id: str,
+    segments: list[dict[str, Any]],
+    offline_only: bool,
+    audio_duration: float,
+    start_time: float,
+) -> list[dict[str, Any]]:
+    """Load NLLB-200 1.3B on-demand, translate Tamil segments to English, and free RAM immediately."""
+    import torch
+    from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+    cached = is_model_cached(NLLB_REPO)
+    if offline_only and not cached:
+        raise RuntimeError(
+            f"NLLB-200 1.3B model '{NLLB_REPO}' is not cached locally yet. "
+            "Download it once while online or disable Strict Offline Mode."
+        )
+
+    _clear_model_caches()
+    _set_job(
+        job_id,
+        stage="loading_translator",
+        message=(
+            "Loading cached NLLB-200 1.3B translator..."
+            if cached
+            else "Downloading NLLB-200 1.3B translator (5.13 GB, 1-time setup)..."
+        ),
+        progress=62,
+    )
+
+    tokenizer = None
+    nllb_model = None
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(
+            NLLB_REPO,
+            src_lang=NLLB_SRC_LANG,
+            local_files_only=offline_only,
+        )
+        nllb_model = AutoModelForSeq2SeqLM.from_pretrained(
+            NLLB_REPO,
+            low_cpu_mem_usage=True,
+            local_files_only=offline_only,
+        )
+        nllb_model.eval()
+        forced_bos_token_id = tokenizer.convert_tokens_to_ids(NLLB_TGT_LANG)
+
+        translated_segments: list[dict[str, Any]] = []
+        total = max(1, len(segments))
+        for idx, seg in enumerate(segments):
+            if _is_cancelled(job_id):
+                raise RuntimeError("Cancelled by user.")
+
+            src_text = seg["text"].strip()
+            if src_text:
+                inputs = tokenizer(src_text, return_tensors="pt", truncation=True, max_length=512)
+                with torch.no_grad():
+                    out_tokens = nllb_model.generate(
+                        **inputs,
+                        forced_bos_token_id=forced_bos_token_id,
+                        max_new_tokens=256,
+                    )
+                eng_text = tokenizer.batch_decode(out_tokens, skip_special_tokens=True)[0].strip()
+            else:
+                eng_text = ""
+
+            translated_segments.append(
+                {
+                    "id": seg["id"],
+                    "start": seg["start"],
+                    "end": seg["end"],
+                    "text": eng_text or src_text,
+                }
+            )
+            pct = min(98, int(65 + ((idx + 1) / total) * 33))
+            _set_job(
+                job_id,
+                stage="translating",
+                progress=pct,
+                message=f"Translating segment {idx + 1}/{total} with NLLB-200 1.3B...",
+                partial_result={
+                    "text": " ".join(s["text"] for s in translated_segments if s["text"]).strip(),
+                    "language": "en",
+                    "language_probability": 1.0,
+                    "duration": audio_duration,
+                    "processing_time": round(time.perf_counter() - start_time, 2),
+                    "model": f"{MMS_TAMIL_REPO} + {NLLB_REPO}",
+                    "task": "translate",
+                    "segments": list(translated_segments),
+                },
+            )
+        return translated_segments
+    finally:
+        del nllb_model
+        del tokenizer
+        gc.collect()
+
+
+def _run_mms_job(
+    job_id: str,
+    tmp_path: str,
+    task: str = "transcribe",
+    offline_only: bool = False,
+) -> None:
+    """Run local offline Tamil transcription via Meta MMS, optionally translating via NLLB-200 1.3B."""
     try:
         import torch
 
@@ -731,15 +849,33 @@ def _run_mms_job(job_id: str, tmp_path: str, offline_only: bool = False) -> None
                 )
 
             elapsed = round(time.perf_counter() - start_time, 2)
+            out_segments = segments
+            out_text = " ".join(full_text_parts).strip()
+            out_lang = "ta"
+            out_model = MMS_TAMIL_REPO
+
+            if task == "translate" and out_segments:
+                out_segments = _translate_segments_with_nllb(
+                    job_id=job_id,
+                    segments=segments,
+                    offline_only=offline_only,
+                    audio_duration=audio_duration,
+                    start_time=start_time,
+                )
+                out_text = " ".join(s["text"] for s in out_segments if s["text"]).strip()
+                out_lang = "en"
+                out_model = f"{MMS_TAMIL_REPO} + {NLLB_REPO}"
+                elapsed = round(time.perf_counter() - start_time, 2)
+
             final_result = {
-                "text": " ".join(full_text_parts).strip(),
-                "language": "ta",
+                "text": out_text,
+                "language": out_lang,
                 "language_probability": 1.0,
                 "duration": audio_duration,
                 "processing_time": elapsed,
-                "model": MMS_TAMIL_REPO,
-                "task": "transcribe",
-                "segments": segments,
+                "model": out_model,
+                "task": task,
+                "segments": out_segments,
             }
             _set_job(
                 job_id,
@@ -781,6 +917,7 @@ def health(response: Response) -> dict[str, Any]:
         "loaded_models": list(_model_cache.keys()) + list(_mms_cache.keys()),
         "mms_tamil_cached": is_model_cached(MMS_TAMIL_REPO),
         "mms_tamil_loaded": bool(_mms_cache),
+        "nllb_1_3b_cached": is_model_cached(NLLB_REPO),
         "gemini_server_key": bool(os.environ.get("GEMINI_API_KEY", "").strip()),
     }
 
@@ -808,13 +945,20 @@ def list_models(response: Response) -> dict[str, Any]:
             "cached": is_model_cached(MMS_TAMIL_REPO),
             "loaded": bool(_mms_cache),
         },
+        "nllb_1_3b": {
+            "id": NLLB_ID,
+            "label": "Meta NLLB-200 1.3B · Tamil→English (5.13 GB)",
+            "repo_id": NLLB_REPO,
+            "cached": is_model_cached(NLLB_REPO),
+            "loaded": False,
+        },
     }
 
 
 @app.post("/api/models/download")
 def download_model(model: str = Form("small")) -> dict[str, Any]:
-    """Start a background job to pre-download and warm up a Whisper or MMS Tamil model."""
-    if model not in MODEL_IDS and model != MMS_TAMIL_ID:
+    """Start a background job to pre-download a Whisper, MMS Tamil, or NLLB-200 1.3B model."""
+    if model not in MODEL_IDS and model not in {MMS_TAMIL_ID, NLLB_ID}:
         raise HTTPException(status_code=400, detail=f"Unsupported model: {model}")
     job_id = _create_job("download", model=model)
     thread = threading.Thread(target=_run_download_job, args=(job_id, model), daemon=True)
@@ -867,10 +1011,10 @@ async def transcribe_audio(
         return {"job_id": job_id, "status": "queued", "engine": "gemini_sdk"}
 
     if engine == "mms_tamil":
-        job_id = _create_job("transcribe", engine="mms_tamil", model=MMS_TAMIL_REPO, language="ta", task="transcribe")
+        job_id = _create_job("transcribe", engine="mms_tamil", model=MMS_TAMIL_REPO, language="ta", task=task)
         thread = threading.Thread(
             target=_run_mms_job,
-            args=(job_id, tmp_path, offline_only),
+            args=(job_id, tmp_path, task, offline_only),
             daemon=True,
         )
         thread.start()
